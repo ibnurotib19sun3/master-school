@@ -216,6 +216,7 @@ function RekapTable({ rekap, onPrint, onDetail }) {
                         <th className="px-4 py-3 text-center font-medium whitespace-nowrap">JP Terjadwal</th>
                         <th className="px-4 py-3 text-center font-medium whitespace-nowrap bg-sky-50/60 dark:bg-sky-950/20">JP Hadir</th>
                         <th className="px-4 py-3 text-center font-medium whitespace-nowrap bg-orange-50/60 dark:bg-orange-950/20">JP Pengganti</th>
+                        <th className="px-4 py-3 text-center font-medium whitespace-nowrap bg-purple-50/60 dark:bg-purple-950/20" title="Tugas Sekolah">TS</th>
                         <th className="px-4 py-3 text-center font-medium whitespace-nowrap">S</th>
                         <th className="px-4 py-3 text-center font-medium whitespace-nowrap">I</th>
                         <th className="px-4 py-3 text-center font-medium whitespace-nowrap">A</th>
@@ -227,7 +228,7 @@ function RekapTable({ rekap, onPrint, onDetail }) {
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                     {rekap.length === 0 ? (
-                        <tr><td colSpan={12} className="px-4 py-10 text-center text-gray-400 text-xs">Belum ada data absensi untuk periode ini.</td></tr>
+                        <tr><td colSpan={13} className="px-4 py-10 text-center text-gray-400 text-xs">Belum ada data absensi untuk periode ini.</td></tr>
                     ) : (
                         rekap.map((r) => (
                             <tr key={r.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
@@ -242,6 +243,12 @@ function RekapTable({ rekap, onPrint, onDetail }) {
                                 <td className="px-4 py-3 text-center bg-orange-50/40 dark:bg-orange-950/10">
                                     {r.jp_pengganti > 0
                                         ? <Badge color="orange">{r.jp_pengganti}</Badge>
+                                        : <span className="text-xs text-gray-300 dark:text-gray-600">–</span>
+                                    }
+                                </td>
+                                <td className="px-4 py-3 text-center bg-purple-50/40 dark:bg-purple-950/10">
+                                    {r.jp_tugas_sekolah > 0
+                                        ? <Badge color="purple">{r.jp_tugas_sekolah}</Badge>
                                         : <span className="text-xs text-gray-300 dark:text-gray-600">–</span>
                                     }
                                 </td>
@@ -581,13 +588,14 @@ export default function KehadiranGuru({ rekap, detailHarian, guru, filters, bula
                                     <div className="grid grid-cols-4 gap-x-2 gap-y-1 text-xs text-gray-500 mb-1">
                                         <span>Terjadwal: <span className="font-semibold text-gray-700 dark:text-gray-300">{r.jam_terjadwal} JP</span></span>
                                     </div>
-                                    <div className="grid grid-cols-4 gap-x-2 gap-y-1 text-xs text-gray-500 mb-2">
+                                    <div className="grid grid-cols-5 gap-x-2 gap-y-1 text-xs text-gray-500 mb-2">
                                         <span>H: <span className="font-semibold text-sky-600 dark:text-sky-400">{r.jp_hadir} JP</span></span>
+                                        <span>TS: <span className="font-semibold text-purple-600 dark:text-purple-400">{r.jp_tugas_sekolah ?? 0}</span></span>
                                         <span>S: <span className="font-semibold text-blue-600 dark:text-blue-400">{r.jp_sakit}</span></span>
                                         <span>I: <span className="font-semibold text-amber-600 dark:text-amber-400">{r.jp_izin}</span></span>
                                         <span>A: <span className="font-semibold text-red-600 dark:text-red-400">{r.jp_alpha}</span></span>
                                         {r.jp_pengganti > 0 && (
-                                            <span className="col-span-4 mt-0.5">
+                                            <span className="col-span-5 mt-0.5">
                                                 Pengganti: <span className="font-semibold text-orange-600 dark:text-orange-400">{r.jp_pengganti} JP</span>
                                             </span>
                                         )}
@@ -656,7 +664,7 @@ export default function KehadiranGuru({ rekap, detailHarian, guru, filters, bula
                 show={!!detailGuru}
                 onClose={closeDetail}
                 title={`Detail Kehadiran — ${detailGuru?.nama ?? ''}`}
-                size="lg"
+                size="xl"
             >
                 {detailLoading ? (
                     <div className="py-12 text-center text-sm text-gray-400">Memuat data…</div>
@@ -700,27 +708,35 @@ export default function KehadiranGuru({ rekap, detailHarian, guru, filters, bula
                                         <table className="w-full text-xs">
                                             <thead className="text-gray-400 dark:text-gray-500">
                                                 <tr>
-                                                    <th className="text-left px-2 pb-1 font-medium">Jam ke</th>
-                                                    <th className="text-left px-2 pb-1 font-medium">Waktu</th>
-                                                    <th className="text-left px-2 pb-1 font-medium">Status</th>
-                                                    <th className="text-left px-2 pb-1 font-medium">Keterangan</th>
+                                                    <th className="text-left px-2 pb-1 font-medium whitespace-nowrap">Jam ke</th>
+                                                    <th className="text-left px-2 pb-1 font-medium whitespace-nowrap">Waktu</th>
+                                                    <th className="text-left px-2 pb-1 font-medium whitespace-nowrap">Rombel</th>
+                                                    <th className="text-left px-2 pb-1 font-medium whitespace-nowrap">Mata Pelajaran</th>
+                                                    <th className="text-left px-2 pb-1 font-medium whitespace-nowrap">Status</th>
+                                                    <th className="text-left px-2 pb-1 font-medium whitespace-nowrap">Keterangan</th>
                                                 </tr>
                                             </thead>
                                             <tbody className="divide-y divide-gray-50 dark:divide-gray-800/50">
                                                 {slots.map((s, i) => (
                                                     <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-800/30">
-                                                        <td className="px-2 py-1.5 font-mono text-gray-500">{s.jam_ke ?? '-'}</td>
+                                                        <td className="px-2 py-1.5 font-mono text-gray-500 whitespace-nowrap">{s.jam_ke ?? '-'}</td>
                                                         <td className="px-2 py-1.5 text-gray-500 whitespace-nowrap">
                                                             {s.jam_mulai && s.jam_selesai
                                                                 ? `${s.jam_mulai} – ${s.jam_selesai}`
                                                                 : '-'}
                                                         </td>
-                                                        <td className="px-2 py-1.5">
+                                                        <td className="px-2 py-1.5 font-medium text-gray-800 dark:text-gray-200 whitespace-nowrap">
+                                                            <Badge color="purple">{s.nama_rombel ?? '-'}</Badge>
+                                                        </td>
+                                                        <td className="px-2 py-1.5 text-gray-700 dark:text-gray-300 whitespace-nowrap">
+                                                            {s.nama_mapel ?? '-'}
+                                                        </td>
+                                                        <td className="px-2 py-1.5 whitespace-nowrap">
                                                             <span className={`inline-block px-2 py-0.5 rounded-full font-semibold ${STATUS_PIKET_COLOR[s.status_guru] ?? 'bg-gray-100 text-gray-600'}`}>
                                                                 {s.status_guru?.replace('_', ' ')}
                                                             </span>
                                                         </td>
-                                                        <td className="px-2 py-1.5 text-gray-400 max-w-40 truncate">{s.keterangan ?? '-'}</td>
+                                                        <td className="px-2 py-1.5 text-gray-400 max-w-48 truncate">{s.keterangan ?? '-'}</td>
                                                     </tr>
                                                 ))}
                                             </tbody>

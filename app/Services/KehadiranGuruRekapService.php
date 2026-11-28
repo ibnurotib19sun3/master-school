@@ -31,8 +31,8 @@ class KehadiranGuruRekapService
 
         $guruList = Guru::with([
             'user',
-            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id'),
-            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari'),
+            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id', 'created_at'),
+            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari', 'created_at'),
         ])
         ->where('is_aktif', true)
         ->when($guruId, fn ($q) => $q->where('id', $guruId))
@@ -112,6 +112,7 @@ class KehadiranGuruRekapService
 
         $today = Carbon::today();
         $kemunculanHari = [];
+        $hariAktifDatesByDow = [];
         for ($d = $from->copy(); $d->lte($effectiveTo); $d->addDay()) {
             $dateStr = $d->format('Y-m-d');
             if (in_array($dateStr, $liburPenuh)) continue;
@@ -119,6 +120,7 @@ class KehadiranGuruRekapService
             // Hari yang sudah lewat tapi tidak ada piket maupun absensi guru sama sekali → libur tidak resmi
             if ($d->lte($today) && !isset($activeDates[$dateStr])) continue;
             $kemunculanHari[$d->dayOfWeek] = ($kemunculanHari[$d->dayOfWeek] ?? 0) + 1;
+            $hariAktifDatesByDow[$d->dayOfWeek][] = $d->copy();
         }
 
         // JP Pengganti — slot yang diisi oleh guru lain sebagai pengganti
@@ -136,7 +138,7 @@ class KehadiranGuruRekapService
             ->get()
             ->keyBy('guru_id');
 
-        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, self::HARI_MAP, $kemunculanHari, $piketPengganti);
+        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, self::HARI_MAP, $kemunculanHari, $piketPengganti, $hariAktifDatesByDow);
 
         // Jika tidak ada filter guru spesifik, hilangkan guru yang tidak punya
         // jam terjadwal maupun JP pengganti di bulan ini
@@ -147,9 +149,9 @@ class KehadiranGuruRekapService
         return $rekap;
     }
 
-    public function buildRekapGuru($guruList, $absensiData, $piketData, array $hariMap, array $kemunculanHari, $piketPengganti = null): Collection
+    public function buildRekapGuru($guruList, $absensiData, $piketData, array $hariMap, array $kemunculanHari, $piketPengganti = null, ?array $hariAktifDatesByDow = null): Collection
     {
-        return $guruList->map(function ($guru) use ($absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti) {
+        return $guruList->map(function ($guru) use ($absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti, $hariAktifDatesByDow) {
             $data       = $absensiData->get($guru->id, collect());
             $hadir      = (int) $data->where('status', 'Hadir')->sum('jumlah');
             $sakit      = (int) $data->where('status', 'Sakit')->sum('jumlah');
@@ -176,13 +178,22 @@ class KehadiranGuruRekapService
                 ? (int)($piketPengganti->get($guru->id)?->jumlah ?? 0)
                 : 0;
 
-            // Jam terjadwal: jumlah JP dari jadwal aktif × kemunculan hari dalam bulan
+            // Jam terjadwal: jumlah JP dari jadwal aktif yang sudah berlaku pada tiap tanggal aktif dalam bulan
             // (tetap sesuai jadwal sebelum menggantikan, tidak ditambah JP pengganti)
             $jamTerjadwal = 0;
             foreach ($guru->pembelajaran as $p) {
                 foreach ($p->jadwal as $jadwal) {
                     $dow = $hariMap[$jadwal->hari] ?? null;
-                    if ($dow !== null) {
+                    if ($dow === null) continue;
+
+                    if ($hariAktifDatesByDow !== null && isset($hariAktifDatesByDow[$dow])) {
+                        foreach ($hariAktifDatesByDow[$dow] as $date) {
+                            // Hanya dihitung jika jadwal sudah dibuat/berlaku pada tanggal aktif tersebut
+                            if ($jadwal->created_at <= $date->endOfDay()) {
+                                $jamTerjadwal++;
+                            }
+                        }
+                    } else {
                         $jamTerjadwal += $kemunculanHari[$dow] ?? 0;
                     }
                 }

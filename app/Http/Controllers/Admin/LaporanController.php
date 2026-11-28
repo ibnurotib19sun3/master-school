@@ -93,132 +93,23 @@ class LaporanController extends Controller
         [$tahun, $bln]  = explode('-', $bulan);
         $tanggalMulai   = "{$tahun}-{$bln}-01";
         $tanggalSelesai = date('Y-m-t', strtotime($tanggalMulai));
-        $to   = Carbon::parse($tanggalSelesai);
 
-        $guruList = Guru::with([
-            'user',
-            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id'),
-            // Hanya jadwal aktif agar konsisten dengan piket query (yang juga difilter is_aktif)
-            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari'),
-        ])
-        ->where('is_aktif', true)
-        ->when($guruId, fn ($q) => $q->where('id', $guruId))
-        ->get();
-
-        // Saat semua guru ditampilkan, hanya sertakan yang punya jadwal aktif
-        // agar guru tanpa jam mengajar tidak muncul di rekap JP
-        if (!$guruId) {
-            $guruList = $guruList->filter(
-                fn ($g) => $g->pembelajaran->flatMap(fn ($p) => $p->jadwal)->isNotEmpty()
-            );
-        }
-
-        $guruIds = $guruList->pluck('id');
-
-        // Kecualikan hari libur penuh dari hitungan absensi
         $liburPenuh = HariLibur::whereNull('jam_tertentu')
             ->whereBetween('tanggal', [$tanggalMulai, $tanggalSelesai])
             ->pluck('tanggal')
             ->map(fn ($t) => $t->format('Y-m-d'))
             ->all();
 
-        // AbsensiGuru harian: hari hadir/sakit/izin/alpha per guru
-        $absensiData = AbsensiGuru::whereBetween('tanggal', [$tanggalMulai, $tanggalSelesai])
-            ->whereIn('guru_id', $guruIds)
-            ->when(count($liburPenuh) > 0, fn ($q) => $q->whereNotIn('tanggal', $liburPenuh))
-            ->selectRaw('guru_id, status, COUNT(*) as jumlah')
-            ->groupBy('guru_id', 'status')
-            ->get()
-            ->groupBy('guru_id');
-
-        // JP per guru dari AbsensiPiket — hanya jadwal aktif agar konsisten dengan jam_terjadwal.
-        // Filter DAYOFWEEK memastikan tanggal piket cocok dengan hari jadwal (cegah data salah input).
-        $piketData = AbsensiPiket::whereBetween('absensi_piket.tanggal', [$tanggalMulai, $tanggalSelesai])
-            ->join('jadwal', 'absensi_piket.jadwal_id', '=', 'jadwal.id')
-            ->join('pembelajaran', 'jadwal.pembelajaran_id', '=', 'pembelajaran.id')
-            ->whereIn('pembelajaran.guru_id', $guruIds)
-            ->where('pembelajaran.is_aktif', true)
-            ->where('jadwal.is_aktif', true)
-            ->whereRaw("DAYOFWEEK(absensi_piket.tanggal) = FIELD(jadwal.hari, 'Ahad','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu')")
-            ->selectRaw('pembelajaran.guru_id as guru_id, absensi_piket.status_guru, COUNT(*) as jumlah')
-            ->groupBy('pembelajaran.guru_id', 'absensi_piket.status_guru')
-            ->get()
-            ->groupBy('guru_id');
-
-        // Kemunculan tiap hari-dalam-seminggu hingga hari ini (jangan hitung hari yg belum terjadi)
-        $hariMap = ['Ahad' => 0, 'Senin' => 1, 'Selasa' => 2, 'Rabu' => 3, 'Kamis' => 4, 'Jumat' => 5, 'Sabtu' => 6];
-        $effectiveTo = $to->gt(Carbon::today()) ? Carbon::today() : $to->copy();
-
-        // Tanggal yang punya aktivitas piket ATAU catatan absensi guru harian — tanggal
-        // tanpa keduanya sama sekali dianggap libur tidak resmi dan tidak dihitung dalam
-        // jam terjadwal. Sebelumnya hanya piket yang dicek: kalau piket kosong di suatu
-        // tanggal (mis. guru diabsen manual lewat form harian tanpa piket per-JP diisi),
-        // tanggal itu hilang dari jam terjadwal SEMUA guru — termasuk guru yang sakit/izin/
-        // alpha hari itu — sehingga absen itu tidak pernah mengurangi persentase.
-        $activePiketDates = AbsensiPiket::whereBetween('absensi_piket.tanggal', [$tanggalMulai, $tanggalSelesai])
-            ->distinct()->pluck('absensi_piket.tanggal')
-            ->map(fn ($t) => Carbon::parse($t)->format('Y-m-d'))
-            ->flip()->toArray();
-
-        $activeAbsensiDates = AbsensiGuru::whereBetween('tanggal', [$tanggalMulai, $tanggalSelesai])
-            ->distinct()->pluck('tanggal')
-            ->map(fn ($t) => Carbon::parse($t)->format('Y-m-d'))
-            ->flip()->toArray();
-
-        $activeDates = $activePiketDates + $activeAbsensiDates;
-
-        $firstPiket = count($activePiketDates) > 0 ? min(array_keys($activePiketDates)) : null;
-        $firstAbsen = AbsensiGuru::whereBetween('tanggal', [$tanggalMulai, $tanggalSelesai])->min('tanggal');
-        $firstDate  = collect([$firstPiket, $firstAbsen])->filter()->sort()->first();
-        $from = $firstDate ? Carbon::parse($firstDate)->startOfDay() : Carbon::parse($tanggalMulai);
-
-        // Nama hari aktif sekolah ini (mis. sekolah yang masuk hari Ahad tapi libur Jumat) —
-        // JANGAN asumsikan Ahad selalu libur, itu salah untuk sekolah yang masuk hari Ahad.
-        $hariAktif = $this->hariAktifNames();
-        $namaHariByIndex = array_flip($hariMap);
-
-        $today = Carbon::today();
-        $kemunculanHari = [];
-        for ($d = $from->copy(); $d->lte($effectiveTo); $d->addDay()) {
-            $dateStr = $d->format('Y-m-d');
-            if (in_array($dateStr, $liburPenuh)) continue;
-            if (!in_array($namaHariByIndex[$d->dayOfWeek] ?? null, $hariAktif, true)) continue;
-            // Hari yang sudah lewat tapi tidak ada piket maupun absensi guru sama sekali → libur tidak resmi
-            if ($d->lte($today) && !isset($activeDates[$dateStr])) continue;
-            $kemunculanHari[$d->dayOfWeek] = ($kemunculanHari[$d->dayOfWeek] ?? 0) + 1;
-        }
+        // Gunakan KehadiranGuruRekapService sebagai sumber tunggal agar konsisten
+        $rekap = (new KehadiranGuruRekapService())->hitung($bulan, $guruId ? (int) $guruId : null);
 
         // Detail per hari untuk tab Detail Harian
         $detailHarian = AbsensiGuru::whereBetween('tanggal', [$tanggalMulai, $tanggalSelesai])
             ->when($guruId, fn ($q) => $q->where('guru_id', $guruId))
-            ->whereIn('guru_id', $guruIds)
             ->when(count($liburPenuh) > 0, fn ($q) => $q->whereNotIn('tanggal', $liburPenuh))
             ->with('guru.user')
             ->orderBy('tanggal')
             ->get();
-
-        // JP Pengganti — slot yang diisi oleh guru lain sebagai pengganti
-        $piketPengganti = AbsensiPiket::whereBetween('absensi_piket.tanggal', [$tanggalMulai, $tanggalSelesai])
-            ->join('jadwal', 'absensi_piket.jadwal_id', '=', 'jadwal.id')
-            ->whereNotNull('absensi_piket.guru_pengganti_id')
-            ->when($guruId,
-                fn ($q) => $q->where('absensi_piket.guru_pengganti_id', $guruId),
-                fn ($q) => $q->whereIn('absensi_piket.guru_pengganti_id', $guruIds)
-            )
-            ->where('jadwal.is_aktif', true)
-            ->whereRaw("DAYOFWEEK(absensi_piket.tanggal) = FIELD(jadwal.hari, 'Ahad','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu')")
-            ->selectRaw('absensi_piket.guru_pengganti_id as guru_id, COUNT(*) as jumlah')
-            ->groupBy('absensi_piket.guru_pengganti_id')
-            ->get()
-            ->keyBy('guru_id');
-
-        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti);
-
-        // Jika tidak ada filter guru spesifik, hilangkan guru yang tidak punya
-        // jam terjadwal maupun JP pengganti di bulan ini
-        if (!$guruId) {
-            $rekap = $rekap->filter(fn ($r) => $r['jam_terjadwal'] > 0 || $r['jp_pengganti'] > 0)->values();
-        }
 
         return Inertia::render('Admin/Laporan/KehadiranGuru', array_merge([
             'rekap'        => $rekap,
@@ -248,6 +139,7 @@ class LaporanController extends Controller
         $rows = AbsensiPiket::whereBetween('absensi_piket.tanggal', [$tanggalMulai, $tanggalSelesai])
             ->join('jadwal', 'absensi_piket.jadwal_id', '=', 'jadwal.id')
             ->join('pembelajaran', 'jadwal.pembelajaran_id', '=', 'pembelajaran.id')
+            ->leftJoin('rombel', 'pembelajaran.rombel_id', '=', 'rombel.id')
             ->join('mata_pelajaran', 'pembelajaran.mata_pelajaran_id', '=', 'mata_pelajaran.id')
             ->where(function ($q) use ($guruId) {
                 $q->where('pembelajaran.guru_id', $guruId)
@@ -265,7 +157,8 @@ class LaporanController extends Controller
                  jadwal.jam_ke,
                  jadwal.jam_mulai,
                  jadwal.jam_selesai,
-                 mata_pelajaran.nama as nama_mapel'
+                 mata_pelajaran.nama as nama_mapel,
+                 rombel.nama as nama_rombel'
             )
             ->orderBy('absensi_piket.tanggal')
             ->orderBy('jadwal.jam_ke')
@@ -392,9 +285,9 @@ class LaporanController extends Controller
         ];
     }
 
-    private function buildRekapGuru($guruList, $absensiData, $piketData, array $hariMap, array $kemunculanHari, $piketPengganti = null): \Illuminate\Support\Collection
+    private function buildRekapGuru($guruList, $absensiData, $piketData, array $hariMap, array $kemunculanHari, $piketPengganti = null, ?array $hariAktifDatesByDow = null): \Illuminate\Support\Collection
     {
-        return $guruList->map(function ($guru) use ($absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti) {
+        return $guruList->map(function ($guru) use ($absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti, $hariAktifDatesByDow) {
             $data       = $absensiData->get($guru->id, collect());
             $hadir      = (int) $data->where('status', 'Hadir')->sum('jumlah');
             $sakit      = (int) $data->where('status', 'Sakit')->sum('jumlah');
@@ -421,13 +314,21 @@ class LaporanController extends Controller
                 ? (int)($piketPengganti->get($guru->id)?->jumlah ?? 0)
                 : 0;
 
-            // Jam terjadwal: jumlah JP dari jadwal aktif × kemunculan hari dalam bulan
+            // Jam terjadwal: jumlah JP dari jadwal aktif yang berlaku pada tiap tanggal aktif
             // (tetap sesuai jadwal sebelum menggantikan, tidak ditambah JP pengganti)
             $jamTerjadwal = 0;
             foreach ($guru->pembelajaran as $p) {
                 foreach ($p->jadwal as $jadwal) {
                     $dow = $hariMap[$jadwal->hari] ?? null;
-                    if ($dow !== null) {
+                    if ($dow === null) continue;
+
+                    if ($hariAktifDatesByDow !== null && isset($hariAktifDatesByDow[$dow])) {
+                        foreach ($hariAktifDatesByDow[$dow] as $date) {
+                            if ($jadwal->created_at <= $date->endOfDay()) {
+                                $jamTerjadwal++;
+                            }
+                        }
+                    } else {
                         $jamTerjadwal += $kemunculanHari[$dow] ?? 0;
                     }
                 }
@@ -493,8 +394,8 @@ class LaporanController extends Controller
 
         $guruList = Guru::with([
             'user',
-            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id'),
-            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari'),
+            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id', 'created_at'),
+            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari', 'created_at'),
         ])
         ->where('is_aktif', true)
         ->when($guruId, fn ($q) => $q->where('id', $guruId))
@@ -538,12 +439,14 @@ class LaporanController extends Controller
         $namaHariByIndex = array_flip($hariMap);
 
         $kemunculanHari = [];
+        $hariAktifDatesByDow = [];
         for ($d = $from->copy(); $d->lte($effectiveTo); $d->addDay()) {
             $dateStr = $d->format('Y-m-d');
             if (in_array($dateStr, $liburPenuh)) continue;
             if (!in_array($namaHariByIndex[$d->dayOfWeek] ?? null, $hariAktif, true)) continue;
             if ($d->lte($todaySemester) && !isset($activeDatesSemester[$dateStr])) continue;
             $kemunculanHari[$d->dayOfWeek] = ($kemunculanHari[$d->dayOfWeek] ?? 0) + 1;
+            $hariAktifDatesByDow[$d->dayOfWeek][] = $d->copy();
         }
 
         $piketPengganti = AbsensiPiket::whereBetween('absensi_piket.tanggal', [$tanggalMulai, $tanggalSelesai])
@@ -560,7 +463,7 @@ class LaporanController extends Controller
             ->get()
             ->keyBy('guru_id');
 
-        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti);
+        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti, $hariAktifDatesByDow);
 
         return Inertia::render('Admin/Laporan/KehadiranGuruSemester', array_merge([
             'rekap'          => $rekap,
@@ -586,8 +489,8 @@ class LaporanController extends Controller
 
         $guruList = Guru::with([
             'user',
-            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id'),
-            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari'),
+            'pembelajaran' => fn ($q) => $q->where('is_aktif', true)->select('id', 'guru_id', 'created_at'),
+            'pembelajaran.jadwal' => fn ($q) => $q->where('is_aktif', true)->select('id', 'pembelajaran_id', 'hari', 'created_at'),
         ])
         ->where('is_aktif', true)
         ->when($guruId, fn ($q) => $q->where('id', $guruId))
@@ -636,12 +539,14 @@ class LaporanController extends Controller
         $namaHariByIndex = array_flip($hariMap);
 
         $kemunculanHari = [];
+        $hariAktifDatesByDow = [];
         for ($d = $from->copy(); $d->lte($effectiveTo); $d->addDay()) {
             $dateStr = $d->format('Y-m-d');
             if (in_array($dateStr, $liburPenuh)) continue;
             if (!in_array($namaHariByIndex[$d->dayOfWeek] ?? null, $hariAktif, true)) continue;
             if ($d->lte($todaySemester) && !isset($activeDatesSemester[$dateStr])) continue;
             $kemunculanHari[$d->dayOfWeek] = ($kemunculanHari[$d->dayOfWeek] ?? 0) + 1;
+            $hariAktifDatesByDow[$d->dayOfWeek][] = $d->copy();
         }
 
         $piketPengganti = AbsensiPiket::whereBetween('absensi_piket.tanggal', [$tanggalMulai, $tanggalSelesai])
@@ -658,7 +563,7 @@ class LaporanController extends Controller
             ->get()
             ->keyBy('guru_id');
 
-        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti);
+        $rekap = $this->buildRekapGuru($guruList, $absensiData, $piketData, $hariMap, $kemunculanHari, $piketPengganti, $hariAktifDatesByDow);
         $label = "Smt{$tahunAjaran->semester} {$tahunAjaran->nama}";
         $fname = 'kehadiran-guru-' . preg_replace('/[^a-z0-9]+/', '-', strtolower($label)) . '.xlsx';
 
