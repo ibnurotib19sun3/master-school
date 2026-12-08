@@ -83,6 +83,16 @@ Route::post('/buku-tamu', [BukuTamuController::class, 'store'])->name('buku-tamu
 Route::get('/verifikasi-surat/{kode}', [SuratVerifikasiController::class, 'index'])->name('surat.verifikasi');
 Route::get('/verifikasi-surat-masuk/{kode}', [SuratMasukVerifikasiController::class, 'index'])->name('surat-masuk.verifikasi');
 
+// OAuth 2.0 / OpenID Connect (OIDC) SSO Server
+Route::withoutMiddleware(['web'])->middleware('api')->group(function () {
+    Route::get('/.well-known/openid-configuration', [\App\Http\Controllers\OAuth\OAuthController::class, 'discovery'])->name('oauth.discovery');
+    Route::get('/.well-known/jwks.json', [\App\Http\Controllers\OAuth\OAuthController::class, 'jwks'])->name('oauth.jwks');
+    Route::post('/oauth/token', [\App\Http\Controllers\OAuth\OAuthController::class, 'token'])->name('oauth.token');
+});
+Route::get('/oauth/authorize', [\App\Http\Controllers\OAuth\OAuthController::class, 'authorize'])->name('oauth.authorize');
+Route::post('/oauth/authorize', [\App\Http\Controllers\OAuth\OAuthController::class, 'approve'])->middleware('auth')->name('oauth.approve');
+Route::match(['get', 'post'], '/oauth/logout', [\App\Http\Controllers\OAuth\OAuthController::class, 'logout'])->name('oauth.logout');
+
 // Auth
 Route::middleware('guest')->group(function () {
     Route::get('login', [AuthenticatedSessionController::class, 'create'])->name('login');
@@ -486,6 +496,16 @@ Route::middleware('auth')->group(function () {
         Route::get('api-token',        [\App\Http\Controllers\Admin\ApiTokenController::class, 'index'])->name('api-token.index')->middleware('role:super_admin');
         Route::post('api-token',       [\App\Http\Controllers\Admin\ApiTokenController::class, 'store'])->name('api-token.store')->middleware('role:super_admin');
         Route::delete('api-token/{token}', [\App\Http\Controllers\Admin\ApiTokenController::class, 'destroy'])->name('api-token.destroy')->middleware('role:super_admin');
+
+        // SSO / OAuth 2.0 / OIDC Client Management (super_admin only)
+        Route::middleware('role:super_admin')->prefix('sso-client')->name('sso-client.')->group(function () {
+            Route::get('/',                                [\App\Http\Controllers\Admin\SsoClientController::class, 'index'])->name('index');
+            Route::post('/',                               [\App\Http\Controllers\Admin\SsoClientController::class, 'store'])->name('store');
+            Route::put('/{ssoClient}',                     [\App\Http\Controllers\Admin\SsoClientController::class, 'update'])->name('update');
+            Route::post('/{ssoClient}/regenerate-secret',  [\App\Http\Controllers\Admin\SsoClientController::class, 'regenerateSecret'])->name('regenerate-secret');
+            Route::post('/{ssoClient}/revoke-tokens',      [\App\Http\Controllers\Admin\SsoClientController::class, 'revokeTokens'])->name('revoke-tokens');
+            Route::delete('/{ssoClient}',                  [\App\Http\Controllers\Admin\SsoClientController::class, 'destroy'])->name('destroy');
+        });
 
         // Pesan Popup (super_admin only)
         Route::get('pesan-popup',                   [\App\Http\Controllers\Admin\PesanPopupController::class, 'index'])->name('pesan-popup.index')->middleware('role:super_admin');

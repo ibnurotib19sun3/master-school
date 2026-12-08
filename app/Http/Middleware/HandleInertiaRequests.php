@@ -53,6 +53,7 @@ class HandleInertiaRequests extends Middleware
                 'import_errors'    => fn () => $request->session()->get('import_errors'),
                 'redirect_message' => fn () => $request->session()->get('redirect_message'),
                 'plain_token'      => fn () => $request->session()->get('plain_token'),
+                'sso_credentials'  => fn () => $request->session()->get('sso_credentials'),
             ],
             'active_popup'  => fn () => $request->user() ? PesanPopup::getAktif() : null,
             'kpi_popup'     => fn () => $request->user() ? $this->getKpiPopup($request->user()) : null,

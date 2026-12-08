@@ -228,6 +228,7 @@ const menuGroups = [
             { label: 'Pemeliharaan',      href: '/admin/pemeliharaan', icon: Settings,    roles: ['super_admin'] },
             { label: 'Backup & Restore',  href: '/admin/backup',       icon: Database,    roles: ['super_admin'] },
             { label: 'API Eksternal',     href: '/admin/api-token',    icon: KeyRound,    roles: ['super_admin'] },
+            { label: 'SSO / OAuth2',      href: '/admin/sso-client',   icon: Lock,        roles: ['super_admin'] },
         ],
     },
     {

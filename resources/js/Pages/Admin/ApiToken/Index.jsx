@@ -23,6 +23,11 @@ const ENDPOINTS = [
         params: ['nip (cari 1 guru berdasarkan NIP)', 'is_aktif (true/false, default true)', 'search (nama/nip/nuptk)', 'jabatan', 'per_page (maks 100)'],
     },
     {
+        method: 'GET', path: '/api/v1/pembelajaran',
+        desc: 'Daftar penugasan pembelajaran per rombel (mata pelajaran, kelas/rombel, guru pengampu, tahun ajaran)',
+        params: ['tahun_ajaran (mis. 2026/2027, default tahun ajaran aktif)', 'all_years (1 untuk semua tahun)', 'rombel (nama rombel)', 'rombel_id', 'nip (NIP guru)', 'is_aktif (true/false, default true)', 'per_page (maks 500)'],
+    },
+    {
         method: 'GET', path: '/api/v1/tatausaha',
         desc: 'Daftar data tata usaha',
         params: ['nip / nipy (cari 1 staf berdasarkan NIPY)', 'is_aktif (true/false, default true)', 'search (nama/nip)', 'per_page (maks 100)'],
